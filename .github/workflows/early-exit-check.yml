@@ -1,0 +1,155 @@
+# Temporary, for checking on a fork why full-suite's swift-testing host ends
+# before its summary line, and whether running SteadyMenuTests in its own
+# `swift test` lets the whole suite reach it. Runs only on a push to this one
+# branch, in the fork it is pushed to. Not for a pull request.
+#
+# Three arms, interleaved so each wave of runners gets more than one:
+# - skip: ci.yml's full-suite job (the same runner, cache step, 60-minute
+#   timeout and `swift test 2>&1 | tee swift-test.log`) with
+#   `--skip SteadyMenuTests` added, then SteadyMenuTests alone, as the
+#   proposed ci.yml would run them.
+# - long: the skip arm with a 120-minute timeout, to tell "ends early" from
+#   "needs more than ci.yml's 60 minutes", since the build alone takes about
+#   30 minutes on these runners.
+# - spy: the suite as ci.yml runs it today (no skip), with
+#   scripts/early-exit-check/rlspy.c injected into the test host, to record on
+#   this runner who stops the main run loop before the host exits. The tests
+#   are built in a step of their own and run with the toolchain's swift-test
+#   (/usr/bin/swift drops DYLD_* variables), so this arm differs from ci.yml
+#   in how `swift test` is started; the skip arm does not.
+# Steps added around the test run, none of which changes how it runs:
+# - Watch starts scripts/early-exit-check/watch.sh in the background: it
+#   records the log's growth and how each test host ends (exit code or
+#   signal), samples the swift-testing host, and stops the run 5 minutes
+#   before the job's timeout so the files are uploaded (a job that hits its
+#   timeout skips the uploads).
+# - Crash reports of the test host are copied next to the log.
+# - The summary check fails the job when the log has no summary line.
+# - Before each upload, a token check drops any file holding a GitHub token.
+# No secrets, read-only token, GitHub-hosted runners only, like ci.yml. No
+# `concurrency`, so the jobs of one push never cancel each other.
+
+name: Early exit check
+
+on:
+  push:
+    branches: [chore/full-suite-early-exit-check]
+
+permissions:
+  contents: read
+
+env:
+  YAB_SIGN_IDENTITY: "-"
+
+jobs:
+  full-suite:
+    name: Full swift test, ${{ matrix.arm }} ${{ matrix.trial }}
+    runs-on: macos-26
+    timeout-minutes: ${{ matrix.minutes }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arm: skip, trial: 1, minutes: 60 }
+          - { arm: spy, trial: 1, minutes: 60 }
+          - { arm: skip, trial: 2, minutes: 60 }
+          - { arm: long, trial: 1, minutes: 120 }
+          - { arm: skip, trial: 3, minutes: 60 }
+          - { arm: skip, trial: 4, minutes: 60 }
+          - { arm: spy, trial: 2, minutes: 60 }
+          - { arm: skip, trial: 5, minutes: 60 }
+          - { arm: long, trial: 2, minutes: 120 }
+          - { arm: skip, trial: 6, minutes: 60 }
+    steps:
+      - name: Job clock
+        run: |
+          echo "STOP_AT=$(( $(date +%s) + (${{ matrix.minutes }} - 5) * 60 ))" >> "$GITHUB_ENV"
+          touch "$RUNNER_TEMP/job-start"
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Which code
+        run: |
+          git log -1 --format='%H %s'
+          sw_vers; xcodebuild -version; sysctl -n hw.ncpu hw.activecpu
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: spm-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            spm-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
+      - name: Watch
+        run: nohup bash scripts/early-exit-check/watch.sh swift-test.log stall-watch > stall-watch.out 2>&1 &
+      - name: All tests
+        if: matrix.arm != 'spy'
+        shell: bash -o pipefail {0}
+        run: swift test --skip SteadyMenuTests 2>&1 | tee swift-test.log
+      - name: Build the tests and the run-loop recorder
+        if: matrix.arm == 'spy'
+        run: |
+          swift build --build-tests
+          clang -dynamiclib -O2 -framework CoreFoundation -o "$RUNNER_TEMP/rlspy.dylib" scripts/early-exit-check/rlspy.c
+      - name: All tests, recorded
+        if: matrix.arm == 'spy'
+        shell: bash -o pipefail {0}
+        run: |
+          mkdir -p spy
+          RLSPY_OUT="$PWD/spy/spy" DYLD_INSERT_LIBRARIES="$RUNNER_TEMP/rlspy.dylib" \
+            "$(xcrun -f swift-test)" --skip-build 2>&1 | tee swift-test.log
+      - name: Keep the crash reports
+        if: always()
+        run: |
+          mkdir -p crash
+          find "$HOME/Library/Logs/DiagnosticReports" -name 'swiftpm-testing-helper*' -newer "$RUNNER_TEMP/job-start" -exec cp {} crash/ \; 2>/dev/null || true
+          ls -l crash
+      - name: Summary check
+        if: always()
+        run: |
+          if grep -qE 'Test run with [0-9]+ tests? in [0-9]+ suites? (passed|failed) after' swift-test.log; then
+            echo "swift-testing printed its summary."
+          else
+            echo "::error::The swift-testing host ended before its summary line."
+            exit 1
+          fi
+      - name: Token check
+        if: always()
+        run: |
+          for f in $(grep -rlE 'gh[opsu]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}' swift-test.log stall-watch stall-watch.out crash spy 2>/dev/null); do
+            echo "::warning::dropped $f: it held a token-shaped string"
+            rm -f "$f"
+          done
+      - name: Keep the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.arm }}-${{ matrix.trial }}
+          path: |
+            swift-test.log
+            stall-watch
+            stall-watch.out
+            crash
+            spy
+          retention-days: 7
+          if-no-files-found: ignore
+      # After the upload, so a long full run still keeps its log.
+      - name: SteadyMenuTests alone
+        if: always() && matrix.arm != 'spy'
+        timeout-minutes: 3
+        shell: bash -o pipefail {0}
+        run: swift test --filter SteadyMenuTests 2>&1 | tee steady-alone.log
+      - name: Token check, alone
+        if: always() && matrix.arm != 'spy'
+        run: |
+          if grep -qE 'gh[opsu]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}' steady-alone.log 2>/dev/null; then
+            echo "::warning::dropped steady-alone.log: it held a token-shaped string"
+            rm -f steady-alone.log
+          fi
+      - name: Keep the log, alone
+        if: always() && matrix.arm != 'spy'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.arm }}-${{ matrix.trial }}-alone
+          path: steady-alone.log
+          retention-days: 7
+          if-no-files-found: ignore

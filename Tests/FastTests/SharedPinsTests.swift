@@ -422,6 +422,7 @@ struct SharedPinsTests {
         world.share(true)
         let shared = try #require(browser.sharedPins)
         #expect(shared.map { Browser.pinAddress($0) } == ["https://mail.example.test/u/0/", "https://calendar.example.test/", "https://mail.example.test/u/1/"])
+        try #require(shared.count == 3)
         #expect(shared[0] === gmail0 && shared[1] === calendar && shared[2] === gmail1)
         #expect(Array(browser.tabs.prefix(3)).elementsEqual(shared, by: { $0 === $1 }))
         // The same address twice: one closed.
