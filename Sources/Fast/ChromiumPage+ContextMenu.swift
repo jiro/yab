@@ -255,7 +255,7 @@ struct ChromiumMenuRow: Equatable {
     /// same press (its words, order and pictures), each Chrome's own row run
     /// by Chrome on the element pressed: Show all controls, Loop and Picture
     /// in picture (RenderViewContextMenu::AppendMediaItems, AppendVideoItems).
-    /// Only the rows Chromium's menu has, enabled and checked as Chromium's are.
+    /// Only the rows Chrome's menu has, enabled and checked as a Chromium browser's are.
     static func playerRows(_ c: ChromiumMenuContext) -> [ChromiumMenuRow] {
         var rows: [ChromiumMenuRow] = []
         if let controls = c.mediaRows[ChromiumMenuContext.controls] {

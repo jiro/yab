@@ -10,6 +10,8 @@ final class ChromiumProcess {
     var originalCallerDiagnostic: ChromiumOriginalCallerDiagnostic?
     var mayBeginOriginalCallerDiagnostic: Bool { originalCallerDiagnostic == nil && client == nil && process == nil && starting == nil }
     private var nativeHooks: [String: JSONValue] = [:]
+    /// The Chromium the running helper reported in its hello (Settings > About).
+    private(set) var chromiumVersion: String?
     private var starting: Task<YabCoreClient, Error>?
     private var process: Process?
     /// That helper's end, from its termination handler.
@@ -147,6 +149,11 @@ final class ChromiumProcess {
         let broker: ChromiumSafeStorageBroker?
         if child.arguments?.contains("--use-mock-keychain") == true { broker = nil }
         else {
+            // Refused this launch: a helper would only fail closed on EOF and
+            // be started again for the waiting tabs. Start none until relaunch.
+            if let refused = ChromiumSafeStorage.launch.refused {
+                throw YabCoreError.transport("Yab Safe Storage unavailable (\(refused.status))")
+            }
             let path = URL(fileURLWithPath: socket).deletingLastPathComponent().appendingPathComponent("key.sock").path
             guard let helper = child.executableURL else { throw YabCoreError.transport("YabCore executable is missing") }
             broker = try ChromiumSafeStorageBroker(path: path, authorize: { ChromiumSafeStorage.authorizes(pid: $0, helper: helper) })
@@ -172,6 +179,7 @@ final class ChromiumProcess {
     /// A connected helper's events, for as long as it is this one.
     private func adopt(_ core: YabCoreClient, token: UUID) async {
         nativeHooks = await core.nativeHooks
+        chromiumVersion = await core.chromiumVersion
         await ChromiumEnergySaver.apply(to: core)
         client = core
         ChromiumGeolocation.connected(hooks: nativeHooks)
@@ -473,7 +481,7 @@ final class ChromiumProcess {
                         // to retarget an in-flight identity call to the front tab.
                         // Any other extension tab whose named owner is no row
                         // (its action popup, an offscreen page: Jam recording a
-                        // tab, #1874) goes to the window in front, as Chromium
+                        // tab, #1874) goes to the window in front, as a Chromium browser
                         // sends it to the last focused one; refused, it was
                         // closed at once and the extension saw it removed.
                         let identity = params["extensionCreation"]?["requestedKind"] == .string("identity")

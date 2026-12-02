@@ -62,7 +62,7 @@ enum ChromePages {
         return place(of: url) == nil
     }
 
-    /// chrome://settings/<path>, as Chromium names its sections.
+    /// chrome://settings/<path>, as a Chromium browser names its sections.
     static func settingsPage(_ path: String) -> SettingsPage {
         let section = path.split(separator: "/").first.map(String.init) ?? ""
         switch section {

@@ -124,8 +124,9 @@ enum TaskWords {
                         "small window", "window", "link", "domain", "site", "open in", "opens in",
                         // A site's own (site.*) and Reading Mode's.
                         "awake", "sleep", "chromium", "webkit", "reading", "reader", "tidy", "preview",
-                        // Energy Saver (EnergySaver), as Chromium and macOS name it.
-                        "energy saver", "battery saver", "power saving", "battery"]
+                        // Energy Saver (EnergySaver), as a Chromium browser and macOS name it.
+                        "energy saver", "battery saver", "power saving", "battery",
+                        "recent here", "pin hover", "favorite hover", "pin previews", "favorite previews"]
         return subjects.contains { text.contains($0) }
     }
 
@@ -1039,9 +1040,10 @@ struct TaskLineView: View {
             .padding(.horizontal, 4)
         } else if !line.answer.isEmpty {
             ThreadScrollView {
-                Text(line.answer)
+                Text(AgentAnswer.rich(line.answer))
                     .font(.system(size: 13.5))
                     .foregroundStyle(Palette.ink)
+                    .lineSpacing(2)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1254,8 +1256,8 @@ extension Browser {
     /// walked to (the pointer resting on one is not a key), no row to finish
     /// the words with or walk to (an open tab, a page been to or kept, an
     /// address, a command): the list holds only the search, the engine's suggestions, the agent's
-    /// rows and the clipboard. The field's end says so, naming
-    /// Ask and its key.
+    /// rows and the clipboard. The field's end says so, as a launcher says
+    /// Quick AI and its key.
     var tabAsks: Suggestion? {
         guard FieldUnder.shared.tabAsks, AIUse.allows(.field), !query.answering, query.scope == nil, query.offering == nil, query.place == nil, query.edit == nil,
               picked == nil, ending?.isEmpty != false,
@@ -1274,7 +1276,7 @@ extension Browser {
     }
 
     /// ⇥ with words typed: Ask answers them at once, whichever row is on
-    /// top.
+    /// top, as a launcher's Tab goes to Quick AI.
     func askOnTab() -> Bool {
         // Words still being composed (an input method's): its Tab.
         if InputMethod.composing() { return false }

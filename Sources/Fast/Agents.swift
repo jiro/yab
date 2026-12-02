@@ -153,6 +153,13 @@ final class Agents: ObservableObject {
         /// Your own words for the messages still to go, oldest first: its
         /// chat shows them in place of the prompt wrapped around them.
         var saying: [String] = []
+        /// Messages sent, heard back or not: the transcript follows each
+        /// down. The last `queue.count` of `saying` wait in the queue, not
+        /// sent until it lets them go; Claude Code says one back the moment
+        /// it goes, so those heard back are counted too.
+        var sends: Int { echoed + max(0, saying.count - queue.count) }
+        /// Of `saying`, those heard back since this session was made.
+        var echoed = 0
         /// Words steered into the turn going on, not yet heard back: they
         /// stand in that turn, not in one of their own.
         var steering = 0
@@ -654,6 +661,7 @@ final class Agents: ObservableObject {
             session.resent -= 1
             return
         }
+        if !session.saying.isEmpty { session.echoed += 1 }
         let words = session.saying.isEmpty ? Agents.unsaid(text) : session.saying.removeFirst()
         var item = ChatItem(id: UUID().uuidString, kind: .asked, text: words, state: .done)
         if !session.carrying.isEmpty { item.detail = session.carrying.removeFirst().joined(separator: "\n") }
@@ -1230,7 +1238,7 @@ final class Agents: ObservableObject {
         // a connected Claude or Codex on the login shell's PATH.
         let known = Shell.cachedTerminal ?? (AgentLaunch.needsTerminal(.shared) ? nil : Shell.cached)
         return preferred(connected: AgentSetupModel.clis.filter { cli in
-            AgentPlan.of(cli)?.tools == true && (cli == "gemini" ? GeminiAccount.shared.ready : AgentSetup.connected(cli))
+            AgentPlan.of(cli)?.tools == true && (cli == "gemini" ? GeminiAccount.shared.available : AgentSetup.connected(cli))
         }, found: known, codexFirst: codexFirst)
     }
 
@@ -2714,7 +2722,7 @@ final class Agents: ObservableObject {
     // MARK: - remembering
 
     /// The quiet last turn: what of this task is worth keeping, into
-    /// today's episodic page and nowhere else, the way memory extraction
+    /// today's episodic page and nowhere else, the way Aside's extraction
     /// works. Filing it into the subject pages is the daily pass's job.
     static func extractionPrompt(_ session: Session) -> String {
         if let project = Projects.shared.project(session.project), project.memoryOn { return projectExtraction(session, project) }
@@ -2807,7 +2815,7 @@ final class Agents: ObservableObject {
     // MARK: - the daily pass
 
     /// At most once a day, and only once five tasks have been remembered
-    /// since the last: a quiet session that reads the
+    /// since the last, as Aside does it: a quiet session that reads the
     /// recent days and files what has become durable.
     func dreamIfDue() {
         guard browser?.prefs.agentsRemember != false, AgentSetupModel.shared.anyConnected else { return }
@@ -2891,8 +2899,8 @@ final class Agents: ObservableObject {
 
     // MARK: - getting to know you
 
-    /// The task behind Get to Know Me: a first-run prompt, the one
-    /// the new tab offers, said for yab's tools, and kept to about ten
+    /// The task behind Get to Know Me: Aside's own first-run prompt, the one
+    /// its new tab offers, said for yab's tools, and kept to about ten
     /// minutes out of sight: tabs only where a page needs one, a few at a
     /// time, and what needs a person left and named.
     static let setUpMemoryPrompt = """
@@ -3644,6 +3652,7 @@ final class Agents: ObservableObject {
                     continue
                 }
                 // What it was told, said back: in your words.
+                if item.kind == .asked, !session.saying.isEmpty { session.echoed += 1 }
                 if item.kind == .asked { item.text = session.saying.isEmpty ? Agents.unsaid(item.text) : session.saying.removeFirst() }
                 if item.kind == .asked, !session.carrying.isEmpty { item.detail = session.carrying.removeFirst().joined(separator: "\n") }
                 if item.kind == .asked, !session.attaching.isEmpty { session.sent[item.id] = session.attaching.removeFirst() }
@@ -4622,7 +4631,13 @@ enum Shell {
         var late = false
     }
 
-    @MainActor static var cached: Found?
+    /// An answer put here by anything but `find` (a test's fixture, a
+    /// restore) says nothing about the login shell, so the flag below,
+    /// which describes the answer `find` stored, goes with it: else a
+    /// file-only answer set later read as the terminal's, and a Gemini no
+    /// file scan saw counted as absent (GeminiDefaultTests after
+    /// GeminiACPTests in the release batch).
+    @MainActor static var cached: Found? { didSet { cachedLoginEnvironment = false } }
     @MainActor private static var cachedLoginEnvironment = false
     /// The cached answer when it is the terminal environment tasks run in
     /// (AgentLaunch.environment), not a look from files alone.
@@ -5142,7 +5157,7 @@ enum AgentCLI {
             case "--access": access = args[safe: i + 1]; skip = true
             case "--no-person": break
             case "--wait-person": skip = true
-            // The word other agent CLIs use for it, so the same flag works here.
+            // Aside's word for it, so its muscle memory works here.
             case "--permission": access = args[safe: i + 1] == "full-access" ? "full" : "browser"; skip = true
             case "steer" where isVerb(arg, first: words.isEmpty, verbs: allowed), "queue" where isVerb(arg, first: words.isEmpty, verbs: allowed):
                 let text = args.dropFirst(i + 2).filter { $0 != "--socket" && $0 != socket }.joined(separator: " ")

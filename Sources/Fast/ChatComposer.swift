@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import FoundationModels
 #endif
 
-// The chat column's foot: one line on the
+// The chat column's foot, as a launcher's chat has it: one line on the
 // field's glass, + for a tab to talk about, the words, and the one button
 // that sends them; the words grown too long for the line, the field opens
 // into two rows, the words on top and the buttons under them. While the
@@ -234,7 +234,7 @@ struct ChatComposer: View {
 
     private var field: some View {
         // One line until the words, or a tab to talk about, need more: then
-        // two rows, the words over the buttons.
+        // two rows, the words over the buttons, as a launcher's field opens.
         // A new chat begun in a project wears its pill by the +, which picks another.
         let pill = chat == nil ? Projects.shared.project(newProject) : nil
         let long = ChatComposer.long(words, chip: nil, button: buttonWidth) || !attached.isEmpty || pill != nil
@@ -422,7 +422,7 @@ struct ChatComposer: View {
                 guard !InputMethod.composing(), words.isEmpty, let asking, let event = NSApp.currentEvent,
                       event.type == .keyDown, event.window === BrowserWindows.shared.window(for: browser),
                       let pressed = Hotkey(event) else { return .ignored }
-                for (index, choice) in asking.choices.prefix(9).enumerated() {
+                for index in asking.choices.prefix(9).indices {
                     guard let action = Shortcut.numbered("agentChoice", index + 1),
                           Keymap.shared.keys(action) == pressed, Keymap.shared.matches(event, action) else { continue }
                     ChatChoosing.shared.pick(asking, index)

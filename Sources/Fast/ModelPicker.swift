@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// Picking a model: a list in the middle of the
+// Picking a model, as a launcher's AI picks one: a list in the middle of the
 // window, its search on top, the models you used last, then each plan
 // under a head that says how much of it is used; beside it, what the model
 // under the pointer is. The one in use comes up chosen, ↩ takes it, ← →
@@ -394,7 +394,7 @@ struct ModelPlanHead: View {
         .padding(.bottom, 4)
     }
 
-    /// "Max · sam@42nd.dev": its plan and who it is signed in as.
+    /// "Max · sam@2labs.test": its plan and who it is signed in as.
     @MainActor static func who(_ account: PlanAccount) -> String? {
         let plan = account.plan.map { PlanAccounts.tier(account.cli, $0) }
         let parts = [plan, account.email].compactMap { $0 }
@@ -624,7 +624,7 @@ struct PickerSearch: NSViewRepresentable {
 
     /// Takes the keyboard as soon as it is in a window, and again when that
     /// window becomes key, so the first letter typed after the picker opens
-    /// lands in it. SwiftUI makes the field before
+    /// lands in it, as a launcher's search does. SwiftUI makes the field before
     /// it is in a window, and a list's own window is made key after its
     /// field is made, so a single try at making it can miss.
     final class Field: NSSearchField {

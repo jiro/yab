@@ -30,7 +30,7 @@ final class Bench {
     static let shared = Bench()
     private var awake: NSObjectProtocol?
 
-    private weak var browser: Browser?
+    weak var browser: Browser?
     /// Tasks from the iPhone: their calls go to it and nowhere else (SyncCenter installs it).
     weak var remoteTaskReader: SyncTaskRead?
     /// The sync verb's Add a Device code (`invite`, `letin`).
@@ -456,7 +456,7 @@ final class Bench {
 
     // MARK: - the commands
 
-    private func handle(_ request: [String: Any], yab: Bool, _ given: @escaping ([String: Any]) -> Void) {
+    func handle(_ request: [String: Any], yab: Bool, _ given: @escaping ([String: Any]) -> Void) {
         if controlOnly { handleControl(request, given); return }
         // Before anything reads the request: a program that isn't Yab's own
         // learns only whether Yab is running.
@@ -464,11 +464,12 @@ final class Bench {
             given(["error": BenchCaller.refusal])
             return
         }
-        // An assistant in the cloud's call, narrowed first (AssistantBoundary).
-        if let browser, AssistantBoundary.caller(request) != nil {
+        // An assistant in the cloud's call, narrowed first (AssistantBoundary),
+        // in the very window it then runs in: a tab of another is checked there.
+        if let browser = target(request), AssistantBoundary.caller(request) != nil {
             switch AssistantBoundary.check(request, bench: self, browser: browser) {
             case .refuse(let why): given(["error": why])
-            case .pass(let bound): handleBound(bound, given)
+            case .pass(let bound): handleBound(bound, given, in: browser)
             }
             return
         }
@@ -517,7 +518,7 @@ final class Bench {
         }
     }
 
-    private func handleBound(_ request: [String: Any], _ given: @escaping ([String: Any]) -> Void) {
+    private func handleBound(_ request: [String: Any], _ given: @escaping ([String: Any]) -> Void, in checked: Browser? = nil) {
         // What agents asked of Yab, for Yab Wrapped; not the probes of a
         // development build.
         if !Store.development, request["woken"] == nil, let verb = request["do"] as? String {
@@ -562,7 +563,7 @@ final class Bench {
                 return windows.indices.contains(number - 1) ? windows[number - 1].browser : nil
             } : nil
         }
-        guard let browser = windowBrowser ?? browser else {
+        guard let browser = checked ?? windowBrowser ?? target(request) else {
             answer(["error": "no browser"])
             return
         }
@@ -1197,6 +1198,11 @@ final class Bench {
                  "awaitingConfirmation": sync.awaitingJoinConfirmation]
             }
             switch request["action"] as? String ?? "status" {
+            case "memory-restore":
+                // Pages another device removed since `since` (seconds since
+                // 1970) put back from the journal (register 3060).
+                let since = Date(timeIntervalSince1970: request["since"] as? Double ?? 0)
+                answer(["restored": sync.restoreRemovedMemory(since: since)])
             case "category-controls":
                 syncCategoryControls(request, answer: answer)
             case "categories":
@@ -1660,7 +1666,7 @@ final class Bench {
             if request["inprocess"] as? Bool == true {
                 RunLoop.main.perform {
                     var failure: NSDictionary?
-                    // JXA through OSAKit, as the Raycast extension reads tabs (evals/raycast).
+                    // JXA through OSAKit, as a launcher's extension reads tabs (evals/raycast).
                     if request["language"] as? String == "JavaScript", let jxa = OSALanguage(forName: "JavaScript") {
                         let result = OSAScript(source: source, language: jxa).executeAndReturnError(&failure)
                         answer(["stdout": result?.stringValue ?? "", "exit": failure == nil ? 0 : 1,
@@ -1675,7 +1681,7 @@ final class Bench {
             }
             let script = Process()
             script.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            // "language": "JavaScript" for JXA, as the Raycast extension reads tabs (evals/raycast).
+            // "language": "JavaScript" for JXA, as a launcher's extension reads tabs (evals/raycast).
             script.arguments = (request["language"] as? String == "JavaScript" ? ["-l", "JavaScript"] : []) + ["-e", source]
             let out = Pipe(), err = Pipe()
             script.standardOutput = out
@@ -3841,7 +3847,7 @@ final class Bench {
                 if tab.hollow { tab.reload() }
                 let limit = Date().addingTimeInterval(12)
                 func ready() {
-                    if (!tab.loading && !tab.hollow) || Date() > limit { self.handleBound(request.merging(["woken": true]) { $1 }, answer) }
+                    if (!tab.loading && !tab.hollow) || Date() > limit { self.handleBound(request.merging(["woken": true]) { $1 }, answer, in: browser) }
                     else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { ready() } }
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { ready() }
@@ -7928,6 +7934,7 @@ final class Bench {
                 "cmd-q": (12, "q", [.command]), "esc": (53, "\u{1b}", []), "return": (36, "\r", []),
                 "cmd-w": (13, "w", [.command]), "cmd-r": (15, "r", [.command]), "shift-cmd-w": (13, "w", [.shift, .command]),
                 "cmd-l": (37, "l", [.command]), "shift-cmd-c": (8, "c", [.shift, .command]),
+                "cmd-period": (47, ".", [.command]),
                 "opt-cmd-o": (31, "o", [.option, .command]), "cmd-o": (31, "o", [.command]),
                 "down": (125, String(UnicodeScalar(UInt32(NSDownArrowFunctionKey))!), [.function, .numericPad]),
                 "up": (126, String(UnicodeScalar(UInt32(NSUpArrowFunctionKey))!), [.function, .numericPad]),
@@ -9698,6 +9705,20 @@ final class Bench {
             ?? browser.outside.first { $0.id.uuidString.lowercased().hasPrefix(ref) }
     }
 
+    /// The window a call works in: `browser`, or the one holding the tab it
+    /// names when that is another. A task's own tabs stay in the first
+    /// window when it closes, while its calls go to the one in front (#819),
+    /// and what a verb does to a tab's window must be done to its own.
+    func holder(of request: [String: Any], in browser: Browser) -> Browser {
+        guard find(request, in: browser) == nil else { return browser }
+        return BrowserWindows.shared.browsers.first { find(request, in: $0) != nil } ?? browser
+    }
+
+    /// The window a call runs in when the call doesn't pick one.
+    private func target(_ request: [String: Any]) -> Browser? {
+        browser.map { holder(of: request, in: BrowserWindows.shared.live($0)) }
+    }
+
     @available(macOS 15.4, *)
     static func status(_ status: WKWebExtensionContext.PermissionStatus) -> String {
         switch status {
@@ -9829,6 +9850,9 @@ final class Bench {
             // The mark it wears: "picture", "blank" (one that draws nothing,
             // feedback #368) or "letter".
             "mark": tab.displayIcon.map { Favicons.blank($0) ? "blank" : "picture" } ?? "letter",
+            // What its hover card and the band offer to play, "" for nothing
+            // (evals/tab-marks-3104): only a tab that was heard has one.
+            "tune": tab.tune.map { $0.playing ? "playing" : "paused" } ?? "",
             // Where it was pinned or kept, and gone on from there.
             "home": tab.home?.absoluteString ?? "",
             "away": tab.awayFromHome,
